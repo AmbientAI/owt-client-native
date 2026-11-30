@@ -90,6 +90,23 @@ class GlobalConfiguration {
     return bwe_optimization_settings_enabled_;
   }
   /**
+   @brief Sets the max bitrate, in bps, applied to every video sender's
+   encodings (RtpEncodingParameters::max_bitrate_bps). It replaces libwebrtc's
+   resolution default (2.5 Mbps above 960x540) and takes precedence over the
+   max_bitrate of the first video encoding in the client configuration.
+   @param bps Max bitrate in bps; 0 (the default) leaves senders unchanged.
+   */
+  static void SetVideoMaxBitrateBps(int bps) {
+    video_max_bitrate_bps_ = bps > 0 ? bps : 0;
+  }
+  /**
+   @brief Gets the max bitrate, in bps, applied to every video sender.
+   @return The max bitrate in bps, or 0 when not set.
+   */
+  static int GetVideoMaxBitrateBps() {
+    return video_max_bitrate_bps_;
+  }
+  /**
    @brief Enable/disable promoting the libwebrtc network_thread to SCHED_RR
    real-time scheduling. Disabled by default; opt-in per node via config because
    SCHED_RR can peg sometime CPU core in some cases.
@@ -313,6 +330,10 @@ class GlobalConfiguration {
    * Default is false. If it is set to true, uses BWE optimization settings.
    */
   static bool bwe_optimization_settings_enabled_;
+  /**
+   * Default is 0 (not set). Max bitrate in bps for every video sender.
+   */
+  static int video_max_bitrate_bps_;
   /**
    * Default is false. If true, network_thread is promoted to SCHED_RR.
    */
