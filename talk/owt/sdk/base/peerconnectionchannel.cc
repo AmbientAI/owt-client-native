@@ -95,6 +95,17 @@ void PeerConnectionChannel::ApplyBitrateSettings(
               absl::optional<int>(configuration_.video[0].max_bitrate * 1024);
           is_modified = true;
         }
+        // Node-config bitrate ceiling for every video sender. Replaces the
+        // resolution default (2.5 Mbps above 960x540) and the configured
+        // encoding max above. Applied on every local SDP, so tracks added on a
+        // later renegotiation get it too.
+        const int video_max_bitrate_bps =
+            GlobalConfiguration::GetVideoMaxBitrateBps();
+        if (video_max_bitrate_bps > 0) {
+          rtp_parameters.encodings[idx].max_bitrate_bps =
+              absl::optional<int>(video_max_bitrate_bps);
+          is_modified = true;
+        }
         // Gated by node config flag, if enabled, set the min bitrate and priority.
         if (GlobalConfiguration::GetBweOptimizationSettingsEnabled()) {
           rtp_parameters.encodings[idx].min_bitrate_bps =
