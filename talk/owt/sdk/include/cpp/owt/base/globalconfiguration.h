@@ -130,6 +130,27 @@ class GlobalConfiguration {
     return webrtc_message_execution_optimization_enabled_;
   }
   /**
+   @brief Enables cancelling a publish that is still in flight when its stream
+   is unpublished. Default false, which keeps the old behaviour exactly.
+
+   Without it, two DrainPendingStreams() calls can race on one connection:
+   one takes a stream off the pending list and waits in AddTrack() for the
+   signaling thread, while an unpublish of the same stream runs a second drain
+   that searches the transceivers, finds nothing yet and gives up. The track
+   is then added and never removed, so it keeps sending to a tile the viewer
+   already closed. These orphan senders pile up during hang-up bursts until
+   renegotiation stalls the shard. With this on, the unpublish marks the
+   in-flight stream cancelled and the publishing drain skips it (before
+   AddTrack) or removes it again (after AddTrack).
+   Read when each P2PPeerConnectionChannel is created; set it at startup.
+   */
+  static void SetCancelInflightPublishEnabled(bool enabled) {
+    cancel_inflight_publish_enabled_ = enabled;
+  }
+  static bool GetCancelInflightPublishEnabled() {
+    return cancel_inflight_publish_enabled_;
+  }
+  /**
    @brief Sets how many independent PeerConnectionFactory shards to run. Each
    shard owns its own network, worker and signaling threads, and each peer is
    pinned to one shard by its id, so N shards spread ICE/DTLS/RTP, media and
@@ -339,6 +360,10 @@ class GlobalConfiguration {
    */
   static bool network_thread_realtime_enabled_;
   static bool webrtc_message_execution_optimization_enabled_;
+  /**
+   * Default is false. See SetCancelInflightPublishEnabled().
+   */
+  static bool cancel_inflight_publish_enabled_;
   /**
    * Default is 1 (one factory). See SetPeerConnectionFactoryShards().
    */
