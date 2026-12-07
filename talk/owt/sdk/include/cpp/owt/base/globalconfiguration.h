@@ -130,6 +130,15 @@ class GlobalConfiguration {
     return webrtc_message_execution_optimization_enabled_;
   }
   /**
+   @brief ICE, Invoke and proxy-call handlers clear only their own thread's
+   queue when destroyed, instead of locking every thread's queue. Independent
+   of SetWebrtcMessageExecutionOptimizationEnabled. Default false.
+   */
+  static void SetWebrtcLocalQueueClearEnabled(bool enabled);
+  static bool GetWebrtcLocalQueueClearEnabled() {
+    return webrtc_local_queue_clear_enabled_;
+  }
+  /**
    @brief Sets how many independent PeerConnectionFactory shards to run. Each
    shard owns its own network, worker and signaling threads, and each peer is
    pinned to one shard by its id, so N shards spread ICE/DTLS/RTP, media and
@@ -339,6 +348,7 @@ class GlobalConfiguration {
    */
   static bool network_thread_realtime_enabled_;
   static bool webrtc_message_execution_optimization_enabled_;
+  static bool webrtc_local_queue_clear_enabled_;
   /**
    * Default is 1 (one factory). See SetPeerConnectionFactoryShards().
    */

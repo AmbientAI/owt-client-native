@@ -16,6 +16,7 @@ bool GlobalConfiguration::bwe_optimization_settings_enabled_ = false;
 int GlobalConfiguration::video_max_bitrate_bps_ = 0;
 bool GlobalConfiguration::network_thread_realtime_enabled_ = false;
 bool GlobalConfiguration::webrtc_message_execution_optimization_enabled_ = false;
+bool GlobalConfiguration::webrtc_local_queue_clear_enabled_ = false;
 int GlobalConfiguration::peer_connection_factory_shards_ = 1;
 // Out-of-line definition: owt builds as C++14, where an ODR-used static
 // constexpr member (e.g. passed to std::min by reference) needs one.
@@ -44,4 +45,9 @@ AudioProcessingSettings GlobalConfiguration::audio_processing_settings_ = {
 void owt::base::GlobalConfiguration::SetWebrtcMessageExecutionOptimizationEnabled(bool enabled) {
   webrtc_message_execution_optimization_enabled_ = enabled;
   webrtc::AmbientFlags::SetMessageExecutionOptimization(enabled);
+}
+
+void owt::base::GlobalConfiguration::SetWebrtcLocalQueueClearEnabled(bool enabled) {
+  webrtc_local_queue_clear_enabled_ = enabled;
+  webrtc::AmbientFlags::SetLocalQueueClear(enabled);
 }
