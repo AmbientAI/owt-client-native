@@ -90,6 +90,25 @@ class GlobalConfiguration {
     return bwe_optimization_settings_enabled_;
   }
   /**
+   @brief Sets the floor bitrate, in bps, that the BWE optimization settings
+   apply to every video sender's encodings (RtpEncodingParameters::
+   min_bitrate_bps). Only used while the BWE optimization settings are
+   enabled. A floor above a sender's max bitrate is lowered to that max, since
+   libwebrtc rejects min > max.
+   @param bps Floor bitrate in bps. 0 or less applies no floor (libwebrtc's
+   default); the default is 2 Mbps.
+   */
+  static void SetBweMinBitrateBps(int bps) {
+    bwe_min_bitrate_bps_ = bps > 0 ? bps : 0;
+  }
+  /**
+   @brief Gets the floor bitrate, in bps, of the BWE optimization settings.
+   @return The floor bitrate in bps, or 0 when no floor is applied.
+   */
+  static int GetBweMinBitrateBps() {
+    return bwe_min_bitrate_bps_;
+  }
+  /**
    @brief Sets the max bitrate, in bps, applied to every video sender's
    encodings (RtpEncodingParameters::max_bitrate_bps). It replaces libwebrtc's
    resolution default (2.5 Mbps above 960x540) and takes precedence over the
@@ -330,6 +349,11 @@ class GlobalConfiguration {
    * Default is false. If it is set to true, uses BWE optimization settings.
    */
   static bool bwe_optimization_settings_enabled_;
+  /**
+   * Default is 2 Mbps. Floor bitrate in bps applied with the BWE optimization
+   * settings; 0 applies no floor.
+   */
+  static int bwe_min_bitrate_bps_;
   /**
    * Default is 0 (not set). Max bitrate in bps for every video sender.
    */
