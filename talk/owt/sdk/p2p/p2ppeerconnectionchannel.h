@@ -12,6 +12,7 @@
 #include "talk/owt/sdk/base/peerconnectionchannel.h"
 #include "talk/owt/sdk/include/cpp/owt/base/stream.h"
 #include "talk/owt/sdk/include/cpp/owt/base/exception.h"
+#include "talk/owt/sdk/include/cpp/owt/base/globalconfiguration.h"
 #include "talk/owt/sdk/include/cpp/owt/p2p/p2psignalingsenderinterface.h"
 #include "talk/owt/sdk/include/cpp/owt/p2p/p2psignalingreceiverinterface.h"
 #include "webrtc/sdk/media_constraints.h"
@@ -203,6 +204,23 @@ class P2PPeerConnectionChannel : public P2PSignalingReceiverInterface,
   std::unordered_set<std::string> published_streams_;
   // A set of labels for streams are publishing to remote side.
   std::unordered_set<std::string> publishing_streams_;
+  // Streams a DrainPendingStreams() call has taken off
+  // |pending_publish_streams_| but whose AddTrack() has not finished yet.
+  // Concurrent drains run on different threads, so an Unpublish() landing in
+  // that window would search the transceivers before the track exists, find
+  // nothing, and the track would be added afterwards and never removed.
+  // Unpublish() marks such a stream in |cancelled_publish_streams_| instead,
+  // and the publishing drain skips or removes it. Both guarded by
+  // |pending_publish_streams_mutex_|. Keyed by pointer: no proxy calls.
+  // Only used when |cancel_inflight_publish_| is true.
+  std::unordered_set<LocalStream*> inflight_publish_streams_;
+  std::unordered_set<LocalStream*> cancelled_publish_streams_;
+  // GlobalConfiguration::GetCancelInflightPublishEnabled(), latched when the
+  // channel is created so one connection never mixes the two behaviours.
+  // False keeps the old publish/unpublish path exactly.
+  const bool cancel_inflight_publish_ =
+      owt::base::GlobalConfiguration::GetCancelInflightPublishEnabled();
+  // Lock order when both are held: publish, then unpublish.
   std::mutex pending_publish_streams_mutex_;
   std::mutex pending_unpublish_streams_mutex_;
   // Shared by |published_streams_| and |publishing_streams_|.

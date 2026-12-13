@@ -181,6 +181,7 @@ void P2PPeerConnectionChannel::ClearPendingStreams() {
   {
     std::lock_guard<std::mutex> lock(pending_publish_streams_mutex_);
     pending_publish_streams_.clear();
+    cancelled_publish_streams_.clear();
   }
   {
     std::lock_guard<std::mutex> lock(pending_unpublish_streams_mutex_);
@@ -621,12 +622,22 @@ void P2PPeerConnectionChannel::OnMessageTracksAdded(
       std::string stream_label = local_stream_tracks_info_[track_id];
       {
         std::lock_guard<std::mutex> lock(published_streams_mutex_);
-        auto it = published_streams_.find(stream_label);
-        if (it == published_streams_.end())
-          published_streams_.insert(stream_label);
         auto it_publishing = publishing_streams_.find(stream_label);
-        if (it_publishing != publishing_streams_.end())
-          publishing_streams_.erase(it_publishing);
+        if (cancel_inflight_publish_) {
+          // Only a stream still being published becomes published: one that
+          // was unpublished before this ack arrived was already dropped from
+          // |publishing_streams_| by Unpublish(), and must not come back.
+          if (it_publishing != publishing_streams_.end()) {
+            publishing_streams_.erase(it_publishing);
+            published_streams_.insert(stream_label);
+          }
+        } else {
+          auto it = published_streams_.find(stream_label);
+          if (it == published_streams_.end())
+            published_streams_.insert(stream_label);
+          if (it_publishing != publishing_streams_.end())
+            publishing_streams_.erase(it_publishing);
+        }
       }
     }
   }
@@ -1078,10 +1089,38 @@ void P2PPeerConnectionChannel::Unpublish(
       RTC_LOG(LS_ERROR) << "[CONN-DIAG] event=Found published stream. peerid=" << remote_id_;
       published_streams_.erase(it);
     }
+    if (cancel_inflight_publish_) {
+      // Unpublished before the remote acked it: forget it here too, so a late
+      // tracks_added_ack does not mark it published.
+      publishing_streams_.erase(stream_id);
+    }
   }
-  {
+  bool cancelled_inflight = false;
+  if (cancel_inflight_publish_) {
+    // Atomic with DrainPendingStreams()' snapshot (same lock order), so the
+    // stream is exactly one of: still pending (the next drain sees publish and
+    // unpublish together and skips both), in flight (cancel it: the drain that
+    // holds it skips or removes it), or already added / never published
+    // (search the transceivers as before).
+    std::lock_guard<std::mutex> publish_lock(pending_publish_streams_mutex_);
+    std::lock_guard<std::mutex> unpublish_lock(pending_unpublish_streams_mutex_);
+    if (inflight_publish_streams_.count(stream.get())) {
+      cancelled_publish_streams_.insert(stream.get());
+      cancelled_inflight = true;
+    } else {
+      pending_unpublish_streams_.push_back(stream);
+    }
+  } else {
     std::lock_guard<std::mutex> lock(pending_unpublish_streams_mutex_);
     pending_unpublish_streams_.push_back(stream);
+  }
+  if (cancelled_inflight) {
+    // Nothing to search for yet: the publishing drain finishes the unpublish.
+    RTC_LOG(LS_ERROR) << "[CONN-DIAG] event=publish_cancel_requested peerid=" << remote_id_;
+    if (on_success) {
+      on_success();
+    }
+    return;
   }
   if (on_success) {
     on_success();
@@ -1252,19 +1291,34 @@ void P2PPeerConnectionChannel::DrainPendingStreams() {
   // lock can be released before iterating over the streams.
   // First to publish the pending_publish_streams_ list.
   std::vector<std::shared_ptr<LocalStream>> publish_snapshot;
+  // Then to unpublish the pending_unpublish_streams_ list.
+  std::vector<std::shared_ptr<LocalStream>> unpublish_snapshot;
   {
-    std::lock_guard<std::mutex> lock(pending_publish_streams_mutex_);
+    std::unique_lock<std::mutex> publish_lock(pending_publish_streams_mutex_);
+    std::unique_lock<std::mutex> unpublish_lock(pending_unpublish_streams_mutex_,
+                                                std::defer_lock);
+    if (cancel_inflight_publish_) {
+      // Both lists in one step (lock order: publish, then unpublish), so a
+      // stream published and unpublished before this drain is always seen in
+      // both snapshots and skipped, never split across two concurrent drains.
+      unpublish_lock.lock();
+    }
     for (auto it = pending_publish_streams_.begin();
          it != pending_publish_streams_.end(); ++it) {
       std::shared_ptr<LocalStream> stream = *it;
       publish_snapshot.push_back(stream);
+      if (cancel_inflight_publish_) {
+        // In flight until its AddTrack() is done; Unpublish() cancels it
+        // instead of searching transceivers that don't have it yet.
+        inflight_publish_streams_.insert(stream.get());
+      }
     }
     pending_publish_streams_.clear();
-  }
-  // Then to unpublish the pending_unpublish_streams_ list.
-  std::vector<std::shared_ptr<LocalStream>> unpublish_snapshot;
-  {
-    std::lock_guard<std::mutex> lock(pending_unpublish_streams_mutex_);
+    if (!cancel_inflight_publish_) {
+      // Old behaviour: the two lists are snapshotted one after the other.
+      publish_lock.unlock();
+      unpublish_lock.lock();
+    }
     for (auto it = pending_unpublish_streams_.begin();
          it != pending_unpublish_streams_.end(); ++it) {
       std::shared_ptr<LocalStream> stream = *it;
@@ -1272,6 +1326,22 @@ void P2PPeerConnectionChannel::DrainPendingStreams() {
     }
     pending_unpublish_streams_.clear();
   }
+  // Returns true if Unpublish() cancelled |stream| while it was in flight,
+  // consuming the cancel. With |done|, the stream also stops being in flight.
+  // Always false when the flag is off.
+  auto take_cancel = [this](LocalStream* stream, bool done) {
+    if (!cancel_inflight_publish_) {
+      return false;
+    }
+    std::lock_guard<std::mutex> lock(pending_publish_streams_mutex_);
+    const bool cancelled = cancelled_publish_streams_.erase(stream) > 0;
+    if (done || cancelled) {
+      inflight_publish_streams_.erase(stream);
+    }
+    return cancelled;
+  };
+  // Streams cancelled while their AddTrack() ran: removed after the loop.
+  std::vector<std::shared_ptr<LocalStream>> late_unpublish;
   // Snapshot vectors have no contention, safe to call webrtc methods.
   if (temp_pc_) {
     // Snapshot vector has no thread contention, safe to call webrtc methods.
@@ -1288,7 +1358,17 @@ void P2PPeerConnectionChannel::DrainPendingStreams() {
           break;
         }
       }
-      if (is_to_be_unpublished) continue;
+      if (is_to_be_unpublished) {
+        take_cancel(stream.get(), /*done=*/true);
+        continue;
+      }
+      // Check 1: unpublished while this drain held it, before AddTrack().
+      // Skip it; there is nothing to remove.
+      if (take_cancel(stream.get(), /*done=*/false)) {
+        RTC_LOG(LS_ERROR) << "[CONN-DIAG] event=publish_cancelled when=before_add_track peerid="
+                          << remote_id_;
+        continue;
+      }
 
       std::string audio_track_source = "mic";
       std::string video_track_source = "camera";
@@ -1338,7 +1418,16 @@ void P2PPeerConnectionChannel::DrainPendingStreams() {
       stream_info[kStreamSourceKey] = stream_sources;
       json_stream_info[kMessageDataKey] = stream_info;
       SendSignalingMessage(json_stream_info);
+      // Check 2: unpublished while AddTrack() waited for the signaling
+      // thread. The track now exists, so remove it in this same drain.
+      if (take_cancel(stream.get(), /*done=*/true)) {
+        RTC_LOG(LS_ERROR) << "[CONN-DIAG] event=publish_cancelled when=after_add_track peerid="
+                          << remote_id_;
+        late_unpublish.push_back(stream);
+      }
     }
+    unpublish_snapshot.insert(unpublish_snapshot.end(), late_unpublish.begin(),
+                              late_unpublish.end());
     for (auto it = unpublish_snapshot.begin(); it != unpublish_snapshot.end(); ++it) {
       std::shared_ptr<LocalStream> stream = *it;
       scoped_refptr<webrtc::MediaStreamInterface> media_stream =
@@ -1436,6 +1525,16 @@ void P2PPeerConnectionChannel::DrainPendingStreams() {
           }
         }
       }
+    }
+  }
+  if (cancel_inflight_publish_) {
+    // Covers the closed-PC path, where the publish loop never ran: no stream
+    // of this snapshot stays marked in flight (a later stream at the same
+    // address would otherwise be cancelled instead of unpublished).
+    std::lock_guard<std::mutex> lock(pending_publish_streams_mutex_);
+    for (const auto& stream : publish_snapshot) {
+      inflight_publish_streams_.erase(stream.get());
+      cancelled_publish_streams_.erase(stream.get());
     }
   }
   publish_snapshot.clear();
