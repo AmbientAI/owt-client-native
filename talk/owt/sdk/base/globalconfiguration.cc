@@ -13,6 +13,7 @@ bool GlobalConfiguration::hardware_acceleration_enabled_ = true;
 bool GlobalConfiguration::encoded_frame_ = false;
 bool GlobalConfiguration::dual_video_encoder_ = false;
 bool GlobalConfiguration::bwe_optimization_settings_enabled_ = false;
+int GlobalConfiguration::bwe_min_bitrate_bps_ = 2000000;  // 2 Mbps
 int GlobalConfiguration::video_max_bitrate_bps_ = 0;
 bool GlobalConfiguration::network_thread_realtime_enabled_ = false;
 bool GlobalConfiguration::webrtc_message_execution_optimization_enabled_ = false;

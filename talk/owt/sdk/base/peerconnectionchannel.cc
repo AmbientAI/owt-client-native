@@ -10,7 +10,6 @@
 using namespace rtc;
 namespace owt {
 namespace base {
-static constexpr int kBweOptimizationSettingsMinBitrateBps = 2000000;  // 2 Mbps
 static constexpr double kVideoBitratePriority = 1.0;                  // Equal across all tiles
 PeerConnectionChannel::PeerConnectionChannel(
     PeerConnectionChannelConfiguration configuration)
@@ -107,9 +106,20 @@ void PeerConnectionChannel::ApplyBitrateSettings(
           is_modified = true;
         }
         // Gated by node config flag, if enabled, set the min bitrate and priority.
+        // The floor is configurable (default 2 Mbps; 0: no floor). It never
+        // exceeds the encoding's max bitrate: libwebrtc rejects min > max, and
+        // SetParameters would then drop every setting above, the ceiling too.
         if (GlobalConfiguration::GetBweOptimizationSettingsEnabled()) {
-          rtp_parameters.encodings[idx].min_bitrate_bps =
-              absl::optional<int>(kBweOptimizationSettingsMinBitrateBps);
+          int min_bitrate_bps = GlobalConfiguration::GetBweMinBitrateBps();
+          const absl::optional<int>& max_bitrate_bps =
+              rtp_parameters.encodings[idx].max_bitrate_bps;
+          if (max_bitrate_bps && min_bitrate_bps > *max_bitrate_bps) {
+            min_bitrate_bps = *max_bitrate_bps;
+          }
+          if (min_bitrate_bps > 0) {
+            rtp_parameters.encodings[idx].min_bitrate_bps =
+                absl::optional<int>(min_bitrate_bps);
+          }
           rtp_parameters.encodings[idx].bitrate_priority = kVideoBitratePriority;
           is_modified = true;
         }
